@@ -1,0 +1,38 @@
+# Python environments and caches
+.venv/
+.venv*/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Build and packaging output
+build/
+dist/
+*.egg-info/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local Aegis data, model weights, and generated artifacts
+/.aegisshield/
+/models/
+/jobs/
+/data/
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.sqlite
+*.sqlite3
+*.db
