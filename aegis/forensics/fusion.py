@@ -12,7 +12,7 @@ import numpy as np
 
 # Log-odds weight at full suspicion and full reliability. Informed by the measured separability of each cue
 # (see docs/EVALUATION.md); "strong" needs two independent cues; the pulse cue stays small because it fails on compressed or moving video.
-WEIGHTS = {"neural": 1.8, "resolution": 0.8, "lipsync": 0.6, "blink": 0.6, "pulse": 0.5, "voice": 0.0}
+WEIGHTS = {"neural": 1.2, "resolution": 0.8, "lipsync": 0.6, "blink": 0.6, "pulse": 0.5, "voice": 0.0}
 
 LABELS = {
     "pulse": "Skin-colour pulse", "blink": "Blinking", "lipsync": "Lip-sync", "resolution": "Face vs. scene detail",
@@ -49,35 +49,18 @@ def _score(cues: dict) -> tuple[float, float]:
     return s, ev / total_w
 
 
-def fuse(cues: dict, quick: bool = False, elapsed: float | None = None):
-    """quick=True -> a single number in [-1, 1] for the timeline. Otherwise the verdict dictionary.
-
-    ``elapsed`` is how many seconds of this clip/session have been seen so far. Early on, the bar for a
-    call stays strict (a cue that briefly looks confident is not enough). The bar does NOT get easier to
-    read "fake" with time -- a fake is a fake the moment the evidence is there, no patience required. It
-    DOES get easier to read "clear" / fewer independent cues as time passes with nothing bad turning up,
-    because "no cue has caught anything yet" becomes better evidence of absence the longer it holds, and a
-    system that can run two minutes of clean video and still only say "inconclusive" is not useful. By
-    ``settle_s`` seconds in, a single corroborated, reliable cue is enough to settle it either way.
-    """
+def fuse(cues: dict, quick: bool = False):
+    """quick=True -> a single number in [-1, 1] for the timeline. Otherwise the verdict dictionary."""
     s, evidence = _score(cues)
     if quick:
         return float(np.tanh(s / 2.0))
-    settle_s = 30.0
-    ramp = float(np.clip((elapsed - 10.0) / (settle_s - 10.0), 0.0, 1.0)) if elapsed is not None else 0.0
-    evidence_floor = 0.15 - 0.08 * ramp           # 0.15 -> 0.07: easier to leave "no usable evidence yet"
-    clear_evidence_req = 0.5 - 0.25 * ramp         # 0.5 -> 0.25
-    clear_cues_req = 2 if ramp < 1.0 else 1        # after settle_s, one steady reliable cue is enough
-
-    reliable = lambda c: c is not None and c.reliability > 0.15
-    if evidence < evidence_floor:
+    if evidence < 0.25:
         band, headline = "inconclusive", "Not enough clean evidence to say either way."
-    elif s >= 1.3 and sum(1 for c in cues.values() if reliable(c) and WEIGHTS.get(c.name, 0) * c.reliability * c.suspicion >= 0.2) >= 2:
+    elif s >= 1.6 and sum(1 for c in cues.values() if c is not None and WEIGHTS.get(c.name, 0) * c.reliability * c.suspicion >= 0.2) >= 2:
         band, headline = "strong", "Several independent cues point to synthetic or manipulated media."
-    elif s >= 0.45:
+    elif s >= 0.6:
         band, headline = "suspicious", "Some cues are consistent with synthetic or manipulated media."
-    elif (s <= -0.6 and evidence >= clear_evidence_req
-          and sum(1 for c in cues.values() if reliable(c) and c.suspicion < -0.15) >= clear_cues_req):
+    elif s <= -0.6 and evidence >= 0.5:
         band, headline = "clear", "No synthetic cues found."
     else:
         band, headline = "inconclusive", "The cues do not agree strongly enough to call it either way."
@@ -92,12 +75,24 @@ def fuse(cues: dict, quick: bool = False, elapsed: float | None = None):
     dead = [LABELS[c.name] for c in items if WEIGHTS.get(c.name, 0) > 0 and c.reliability <= 0.15]
     if dead:
         caveats.append("Not usable here: " + ", ".join(dead) + ".")
-    if band in ("clear", "suspicious") and len(counted) == 1 and counted[0].name == "neural":
-        caveats.append("This call rests on the neural classifier alone, which is trained on specific face-swap methods "
-                        "and can be wrong — confidently — on a generation method it has not seen. Treat a solo neural "
-                        "reading as a lead, not a verdict, until another cue corroborates it.")
-    if band == "clear" and clear_cues_req == 1:
-        caveats.append(f"Settled on one steady cue after {elapsed:.0f}s with nothing else contradicting it, rather than "
-                        "waiting indefinitely for a second cue that this clip may never offer.")
     return {"band": band, "headline": headline, "score": round(float(s), 2), "evidence": round(float(evidence), 2),
             "reasons": reasons, "caveats": caveats}
+
+
+def early_warning(cues: dict) -> dict:
+    """A quick, clearly labelled heads-up from the first clean readings, before a full verdict is possible.
+
+    It uses only the two cues that speak within a few seconds. Sharpness can raise it alone (on the one clip
+    pair measured it separated swapped from real faces at 140 px and wider); the neural check, which also
+    scored real large faces high, needs sharpness to agree. It is never a verdict and never changes the band.
+    """
+    def part(name):
+        c = cues.get(name)
+        return 0.0 if c is None else WEIGHTS[name] * c.reliability * c.suspicion
+    r, n = part("resolution"), part("neural")
+    if r >= 0.3 or (n >= 0.5 and r >= 0.1):
+        what = "the face looks softer than the scene around it" if r >= 0.3 else "the neural check leans fake"
+        if r >= 0.3 and n >= 0.3:
+            what += ", and the neural check leans fake too"
+        return {"active": True, "text": f"Early warning: {what}. Evidence is still thin, so keep watching.", "basis": round(r + n, 2)}
+    return {"active": False, "text": "", "basis": round(r + n, 2)}

@@ -117,6 +117,23 @@ Both clips scanned through the same analyser the live monitor uses:
 
 The detector does not call this swap. It points at where to look.
 
+### Early warning on Live
+
+Live shows an amber "Early warning" banner before a verdict is possible. It uses only the two fast cues: face-versus-scene sharpness can raise it alone, and the neural check needs sharpness to agree, because the neural check also scored real large faces high. It needs two readings in a row, and it never changes the verdict band.
+
+Replayed through the live socket at real-time pace, with frames sent at 720 px wide:
+
+| Clip | Face width | First sharpness reading | Early warning | Verdict |
+| --- | --- | --- | --- | --- |
+| 12 s swap onto a 720 × 1280 clip | about 260 px | 1.5 s | active from 1.5 s | inconclusive |
+| The same clip, real | about 260 px | 1.0 s | never | inconclusive |
+| Earlier small-face pair, swapped | 70 to 100 px | 1.4 s | 15.2 s, same moment as the alert | alert at 15.2 s |
+| Earlier small-face pair, real | 70 to 100 px | 1.8 s | never | inconclusive |
+
+If the early warning holds for 4 s without a 1.5 s gap, Live and the extension show it as **Suspicious (preliminary)** in red, with the time it has held. On the swapped 260 px clip this happened at 6.0 s (early warning at 1.7 s); neither real clip ever reached it. The verdict band itself is unchanged.
+
+Frame width matters. The same swapped clip sent at 480 px wide gave a sharpness reading of +0.08 (blind), at 640 px +0.52 and at 720 px +0.62, so the live page now sends up to 720 px. The warning is therefore only as early as the face is large: below about 110 px the sharpness cue is switched off. Analysis ran at 1.7 to 2.7 frames per second on this 720 × 1280 clip with two CPU cores. One swap clip and one real clip, so treat this as a check that it works, not a measured false-alarm rate.
+
 ### Signal checks on synthetic input
 
 | Cue | Test | Result |

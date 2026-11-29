@@ -49,6 +49,7 @@ See `docs/EVALUATION.md` for the full tables, the exact commands, and the limits
 
 - Image cloak: on four public photos swapped by the real inswapper_128, the swapped face's ArcFace similarity to the source fell from about 0.88 to below 0, and it also fell on two encoders the cloak never targeted (FaceNet 0.71 → 0.28, SFace 0.75 → 0.18). Four photos, one swapper family: an effect size, not a rate.
 - Voice cloak: on one 11 s clip it lowers the match of the targeted speaker encoder (GE2E) and a held-out one (ECAPA-TDNN) from 1.0 to between 0.54 and 0.67, including after Opus, MP3 and AAC. ECAPA's value is still close to its same-speaker level (0.64), and no voice cloner was run end to end, so this is a measurement of encoders, not proof against cloning.
+- Live early warning: on a 260 px face the amber heads-up fired about 1.5 s into a swapped clip and never fired on the real clip. It needs a large face, and it is a hint, not a verdict.
 - Detector: on one paired real/swapped clip the neural check separates the two at AUC 0.82 and the sharpness cue at 0.80 to 0.87 on large faces, but the sharpness cue is a coin flip below 100 px. The scan flags a stretch of the swapped clip and calls neither clip overall. Treat every cue as a hint.
 
 ## Layout

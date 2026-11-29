@@ -12,3 +12,4 @@ soundfile>=0.12
 cryptography>=42
 c2pa-python>=0.10
 imageio-ffmpeg>=0.4       # only needed if ffmpeg is not on PATH
+websockets>=12          # live analysis socket

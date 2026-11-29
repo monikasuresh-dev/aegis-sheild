@@ -1,7 +1,7 @@
 // Injected on demand (activeTab) when the person clicks "Pick a video". It never runs on pages they did not choose.
 (() => {
   if (window.__aegisShield) { window.__aegisShield.pick(); return; }
-  const SEND_W = 480, FPS = 8, BAND = { clear: "No synthetic cues", inconclusive: "Inconclusive", suspicious: "Suspicious", strong: "Strong cues of a fake", waiting: "Collecting" };
+  const SEND_W = 720, FPS = 8, BAND = { clear: "No synthetic cues", inconclusive: "Inconclusive", suspicious: "Suspicious", strong: "Strong cues of a fake", waiting: "Collecting" };
   const COLOR = { clear: "#2f8f55", inconclusive: "#b27a12", suspicious: "#c8324b", strong: "#c8324b", waiting: "#6d767d" };
   let port = null, video = null, timer = null, audio = null, last = null, picking = false, raf = 0, running = false;
 
@@ -102,14 +102,20 @@
     else if (m.t === "closed") { if (running) fail("The Aegis server closed the connection."); }
     else if (m.t === "state") render(m.msg);
   }
+  let earlyN = 0, earlyShown = false;
   function render(s) {
     if (s.type === "error" || s.type === "warning") { panel.hidden = false; panel.innerHTML = `<p>${esc(s.message)}</p>`; return; }
     if (s.type !== "state") return;
     last = s; const v = s.verdict, bad = v.band === "suspicious" || v.band === "strong";
-    setBadge(v.band, "Aegis: " + (BAND[v.band] || v.band));
+    earlyN = s.early && s.early.active ? earlyN + 1 : 0;            // two readings in a row, so one glitch does not alarm
+    const early = !bad && earlyN >= 2;
+    const esc2 = early && s.early.escalated;
+    setBadge(esc2 ? "suspicious" : v.band, "Aegis: " + (esc2 ? "Suspicious (preliminary)" : early ? "Early warning" : BAND[v.band] || v.band));
+    if (early && !earlyShown) { earlyShown = true; badge.classList.remove("alert"); void badge.offsetWidth; badge.classList.add("alert"); panel.hidden = false; }
+    if (!early) earlyShown = false;
     if (s.alert) { badge.classList.remove("alert"); void badge.offsetWidth; badge.classList.add("alert"); panel.hidden = false; }
     panel.style.setProperty("--c", COLOR[v.band]);
-    panel.innerHTML = `${bad ? `<div class="ban">${v.band === "strong" ? "Strong cues of a fake face or voice" : "Possible fake: some cues look synthetic"}</div>` : ""}
+    panel.innerHTML = `${esc2 ? `<div class="ban">${esc(s.early.text)}</div>` : early ? `<div class="ban" style="background:#463614;color:#e2b455">${esc(s.early.text)}</div>` : ""}${bad ? `<div class="ban">${v.band === "strong" ? "Strong cues of a fake face or voice" : "Possible fake: some cues look synthetic"}</div>` : ""}
       <div class="band">${esc(BAND[v.band] || v.band)}</div><p>${esc(v.headline)}</p>
       <p>Evidence quality ${Math.round(v.evidence * 100)}%. ${s.fps} frames/s.</p>
       ${s.cues.filter(c => c.counted).map(c => `<div class="cue"><b>${esc(c.label)}</b><div class="g"><i style="left:${50 + Math.max(-1, Math.min(1, c.suspicion)) * 50}%"></i></div>${esc(c.note)}</div>`).join("")}

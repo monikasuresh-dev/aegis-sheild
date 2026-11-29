@@ -9,3 +9,7 @@ Analysis runs on your own computer: the extension only captures frames and sound
 
 It uses `activeTab`, so it only touches a page after you click the icon, and it holds no broad site access.
 Limits: it reads the top page and same-origin frames; sites that serve video cross-origin without CORS cannot be read; the call's own audio is never altered.
+
+## Early warning
+
+While the full verdict needs several seconds of clean footage, the badge turns to **Early warning** after about two to three seconds when the face looks much softer than the scene around it (and the neural check does not disagree). It needs a face roughly 110 px wide or larger in the video's own resolution, and it is a hint, never a verdict. The extension sends frames up to 720 px wide.

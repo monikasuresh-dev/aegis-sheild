@@ -2,7 +2,7 @@ import { h, fmt, notice, segmented, toast, clamp } from "./ui.js";
 import { verdictBlock, cueList, gaugeLegend } from "./readout.js";
 
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const SEND_W = 480, SEND_FPS = 8;
+const SEND_W = 720, SEND_FPS = 8;
 
 export function liveView(ctx) {
   const S = { source: "camera", ws: null, stream: null, ac: null, timer: null, running: false, last: null, file: null };
@@ -62,7 +62,7 @@ export function liveView(ctx) {
       frameBox.hidden = false; idle.hidden = true;
       const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/live`);
       ws.binaryType = "arraybuffer"; S.ws = ws;
-      await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error("Could not reach the analyser. Is the server running?")); });
+      await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error("The live connection to the analyser failed. In the terminal running the server, run: python -m pip install websockets, then restart it. If you see no warning there, check the server is still running.")); });
       ws.onmessage = ev => onMsg(JSON.parse(ev.data));
       ws.onclose = () => { if (S.running) stop("The analyser closed the connection."); };
       await startAudio();
@@ -116,8 +116,11 @@ export function liveView(ctx) {
       cues.replaceChildren(h("h2", {}, "What the cues see"), cueList(m.cues), gaugeLegend());
       stats.textContent = `Analysing ${m.fps} frames/s. Face found in ${m.face_visible_pct}% of the last ${Math.round(m.duration)} s.`;
       const bad = m.verdict.band === "suspicious" || m.verdict.band === "strong";
-      alertBox.hidden = !bad;
-      if (bad) alertBox.replaceChildren(h("div", { class: "live-alert", role: "alert" }, m.verdict.band === "strong" ? "Strong cues of a fake face or voice" : "Possible fake: some cues look synthetic"));
+      S.early = m.early?.active ? (S.early || 0) + 1 : 0;           // needs two readings in a row, so one glitch does not alarm
+      const early = !bad && S.early >= 2, esc = early && m.early.escalated;
+      alertBox.hidden = !(bad || early);
+      if (bad || esc) alertBox.replaceChildren(h("div", { class: "live-alert", role: "alert" }, esc ? m.early.text : m.verdict.band === "strong" ? "Strong cues of a fake face or voice" : "Possible fake: some cues look synthetic"));
+      else if (early) alertBox.replaceChildren(h("div", { class: "live-alert early", role: "alert" }, m.early.text));
       if (m.challenge) renderChallenge(m.challenge);
     } else if (m.type === "evidence") {
       const a = h("a", { href: m.url, download: "evidence.zip" }); document.body.append(a); a.click(); a.remove(); toast("Evidence bundle saved. Check it in Verify.");
@@ -141,7 +144,7 @@ export function liveView(ctx) {
     S.ws?.readyState === 1 && S.ws.close(); S.ws = null;
     S.stream?.getTracks().forEach(t => t.stop()); S.stream = null;
     S.ac?.close().catch(() => {}); S.ac = null;
-    video.pause(); startBtn.textContent = "Start"; startBtn.classList.add("shield");
+    video.pause(); if (msg === undefined) { frameBox.hidden = true; idle.hidden = false; } startBtn.textContent = "Start"; startBtn.classList.add("shield");
     if (msg) toast(msg);
   }
   startBtn.addEventListener("click", () => (S.running ? stop() : start()));

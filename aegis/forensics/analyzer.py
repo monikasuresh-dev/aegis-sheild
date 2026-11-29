@@ -23,7 +23,7 @@ from ..models import registry
 from ..models.faces import (IDX_JAW, IDX_L_BROW, IDX_L_EYE, IDX_MOUTH_INNER, IDX_R_BROW, IDX_R_EYE, Face,
                             get_analyzer)
 from . import signals as S
-from .fusion import CueReading, fuse
+from .fusion import early_warning, CueReading, fuse
 from .spatial import SpatialModel, face_masks, spatial_features
 
 MIN_FACE_PX = 48
@@ -108,9 +108,12 @@ class FrameRec:
     reuse: dict | None = None
 
 
+ESCALATE_AFTER_S = 4.0     # seconds the early warning must hold before it is shown as Suspicious (preliminary)
+
+
 class Analyzer:
     def __init__(self, live: bool = False, use_neural: bool = True, neural_every_s: float | None = None,
-                 det_every: int = 4, max_history_s: float = 120.0, registry_check: bool = True) -> None:
+                 det_every: int = 3, max_history_s: float = 120.0, registry_check: bool = True) -> None:
         self.live = live
         self.fa = get_analyzer()
         self.frames: list[FrameRec] = []
@@ -122,7 +125,7 @@ class Analyzer:
         self._since_det = 999
         self._misses = 0
         self.use_neural = use_neural and registry.is_installed("dfdc_b7") and registry._have("timm")
-        self.neural_every = neural_every_s if neural_every_s is not None else (1.2 if live else 1.0)
+        self.neural_every = neural_every_s if neural_every_s is not None else (4.0 if live else 1.0)
         self._last_neural_t = -1e9
         self._pool = ThreadPoolExecutor(max_workers=1) if live else None
         self._pending = None
@@ -190,20 +193,12 @@ class Analyzer:
         vals, fracs = zip(*[_skin_mean(frame, b) for b in boxes])
         rec.rois = np.stack(vals)
         rec.skin_frac = float(np.mean(fracs))
-        # Build the face masks on a crop around the face, not the whole frame: the morphology in face_masks()
-        # is O(pixel area), and at typical webcam framing the face is a small fraction of the frame, so this
-        # was the single largest avoidable per-frame cost.
-        m = max(8, int(0.25 * rec.face_w))
-        cx0, cy0 = int(max(0, nb[0] - m)), int(max(0, nb[1] - m))
-        cx1, cy1 = int(min(w, nb[2] + m)), int(min(h, nb[3] + m))
-        if cx1 > cx0 and cy1 > cy0:
-            l_local = l.copy(); l_local[:, 0] -= cx0; l_local[:, 1] -= cy0
-            masks = face_masks(l_local, (cy1 - cy0, cx1 - cx0))
-            rec.hull = ((masks["hull_pts"] + np.array([cx0, cy0], dtype=np.float32)) / np.array([w, h], dtype=np.float32)).astype(np.float32)
-            if rec.face_w >= 100:
-                rec.spatial = spatial_features(frame[cy0:cy1, cx0:cx1], masks)
+        masks = face_masks(l, frame.shape[:2])
+        rec.hull = (masks["hull_pts"] / np.array([w, h], dtype=np.float32)).astype(np.float32)
+        if rec.face_w >= 100:
+            rec.spatial = spatial_features(frame, masks)
         # neural spot-check (background in live mode)
-        if self.use_neural and rec.face_w >= 56 and t - self._last_neural_t >= self.neural_every:
+        if self.use_neural and rec.face_w >= 70 and t - self._last_neural_t >= self.neural_every:
             self._last_neural_t = t
             if self._pool is None:
                 from ..models import dfdc
@@ -402,7 +397,7 @@ class Analyzer:
         p = float(np.median(ps))
         r.value = {"fake_probability": round(p, 3), "checks": len(ps)}
         r.suspicion = float(np.clip((p - 0.5) * 2.0, -1, 1))
-        r.reliability = float(np.clip(len(ps) / 2, 0.4, 1.0))
+        r.reliability = float(np.clip(len(ps) / 3, 0.3, 1.0))
         r.note = f"DFDC-trained classifier median P(fake) = {p:.2f} over {len(ps)} spot checks."
         return r
 
@@ -448,13 +443,13 @@ class Analyzer:
         if self.live:
             cues = {"pulse": self.cue_rppg(max(a0, b0 - 10), b0), "blink": self.cue_blink(max(a0, b0 - 20), b0),
                     "lipsync": self.cue_lipsync(max(a0, b0 - 10), b0), "resolution": self.cue_spatial(max(a0, b0 - 6), b0),
-                    "neural": self.cue_neural(max(a0, b0 - 8), b0), "voice": self._voice_live(max(a0, b0 - 8), b0)}
+                    "neural": self.cue_neural(max(a0, b0 - 20), b0), "voice": self._voice_live(max(a0, b0 - 8), b0)}
             agg = cues
             series = None
         else:
             # whole-file aggregate over sliding windows
             agg, series = self._windowed(a0, b0)
-        verdict = fuse(agg, elapsed=dur)
+        verdict = fuse(agg)
         out = {
             "duration": round(dur, 2), "frames": len(self.frames),
             "face_visible_pct": round(100 * float(np.mean([f.ok for f in self.frames])) if self.frames else 0.0, 1),
@@ -471,6 +466,19 @@ class Analyzer:
                 spans = ", ".join(f"{int(s['start'] // 60)}:{int(s['start'] % 60):02d} to {int((s['end'] + 1) // 60)}:{int((s['end'] + 1) % 60):02d}" for s in out["flagged"][:4])
                 verdict["band"] = "inconclusive"
                 verdict["headline"] = f"No overall call, but {len(out['flagged'])} stretch{'es' if len(out['flagged']) > 1 else ''} show suspicious cues ({spans})."
+        if self.live:
+            e = early_warning(agg)
+            if e["active"]:
+                self._early_t0 = b0 if getattr(self, "_early_t0", None) is None else self._early_t0
+                self._early_seen = b0
+            elif getattr(self, "_early_t0", None) is not None and b0 - getattr(self, "_early_seen", b0) > 1.5:
+                self._early_t0 = None                      # quiet for 1.5 s: start counting again
+            held = (b0 - self._early_t0) if (e["active"] and self._early_t0 is not None) else 0.0
+            e["held_s"] = round(held, 1)
+            e["escalated"] = bool(e["active"] and held >= ESCALATE_AFTER_S)     # sustained, so show it as Suspicious (preliminary)
+            if e["escalated"]:
+                e["text"] = f"Suspicious (preliminary): the face has stayed much softer than the scene for {held:.0f} s. Evidence is still thin, so verify another way."
+            out["early"] = e
         out["faces"] = self._faces_track()
         return out
 

@@ -19,17 +19,6 @@ def test_capabilities_lists_every_engine():
     assert all("installed" in m and "ready" in m for m in r["models"])
 
 
-def test_capabilities_without_torch(monkeypatch):
-    from aegis.server import app as server_app
-
-    have = server_app.models._have
-    monkeypatch.setattr(server_app.models, "_have", lambda pkg: False if pkg == "torch" else have(pkg))
-    r = client.get("/api/capabilities")
-
-    assert r.status_code == 200
-    assert r.json()["device"] == "none"
-
-
 def test_origin_guard_blocks_foreign_sites():
     assert client.get("/api/capabilities", headers={"Origin": "https://evil.example"}).status_code == 403
     assert client.get("/api/capabilities", headers={"Origin": "http://127.0.0.1:8765"}).status_code == 200

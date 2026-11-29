@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from .. import __version__, config, media
 from ..evidence import locker
 from ..models import registry as models
-from . import jobs
+from . import jobs, warmup
 
 app = FastAPI(title="AegisShield", version=__version__)
 
@@ -91,6 +91,7 @@ def _read_image(path: Path) -> np.ndarray:
 @app.get("/api/capabilities")
 def capabilities() -> dict:
     import importlib.metadata as md
+    from ..models import identity
     def ver(p):
         try:
             return md.version(p)
@@ -101,13 +102,47 @@ def capabilities() -> dict:
         providers = ort.get_available_providers()
     except Exception:
         providers = []
-    device = "none"
-    if models._have("torch"):
-        from ..models import identity
-        device = str(identity.device())
-    return {"version": __version__, "device": device,
+    return {"version": __version__, "device": str(identity.device()) if models._have("torch") else "none",
             "ffmpeg": bool(media.ffmpeg_path()), "c2pa": ver("c2pa-python"), "torch": ver("torch"),
             "onnxruntime_providers": providers, "models": models.status(), "home": str(config.HOME)}
+
+
+@app.on_event("startup")
+def _warm_engines() -> None:
+    warmup.start()
+
+
+@app.get("/api/warmup")
+def warmup_status() -> dict:
+    return warmup.status()
+
+
+_SAMPLE_KINDS = {".jpg": "image", ".jpeg": "image", ".png": "image", ".webp": "image",
+                 ".wav": "audio", ".mp3": "audio", ".flac": "audio", ".m4a": "audio", ".ogg": "audio",
+                 ".mp4": "video", ".mov": "video", ".webm": "video"}
+
+
+def _samples() -> dict[str, Path]:
+    found: dict[str, Path] = {}
+    for d in config.SAMPLES_DIRS:
+        if d.is_dir():
+            for p in sorted(d.iterdir()):
+                if p.is_file() and p.suffix.lower() in _SAMPLE_KINDS and p.name not in found:
+                    found[p.name] = p
+    return found
+
+
+@app.get("/api/samples")
+def list_samples() -> list[dict]:
+    return [{"name": n, "kind": _SAMPLE_KINDS[p.suffix.lower()], "mb": round(p.stat().st_size / 1e6, 1)} for n, p in _samples().items()]
+
+
+@app.get("/api/samples/{name}")
+def get_sample(name: str) -> FileResponse:
+    p = _samples().get(name)          # only files inside the samples folders, looked up by exact name
+    if p is None:
+        raise HTTPException(404, "Unknown sample")
+    return FileResponse(p)
 
 
 @app.post("/api/models/{key}/install")
@@ -420,8 +455,8 @@ async def ws_live(ws: WebSocket) -> None:
     from ..forensics.liveness import Challenge
     loop = asyncio.get_running_loop()
     out: asyncio.Queue = asyncio.Queue()
-    an = Analyzer(live=True, use_neural=True, registry_check=False)  # reuse/registry check is unrelated to the
-    stop = threading.Event()                                        # real/fake verdict; skip it live for speed
+    an = Analyzer(live=True, use_neural=True)
+    stop = threading.Event()
     slot: dict = {"frame": None}
     slot_lock = threading.Lock()
     wake = threading.Event()
@@ -438,7 +473,7 @@ async def ws_live(ws: WebSocket) -> None:
             wake.wait(0.2)
             wake.clear()
             if ctl["reset"]:
-                an = Analyzer(live=True, use_neural=True, registry_check=False)
+                an = Analyzer(live=True, use_neural=True)
                 ctl.update(reset=False, challenge=None, last_band="inconclusive")
             with slot_lock:
                 item, slot["frame"] = slot["frame"], None
@@ -491,12 +526,6 @@ async def ws_live(ws: WebSocket) -> None:
     send_task = asyncio.create_task(sender())
     try:
         await ws.send_json({"type": "ready", "version": __version__, "neural": an.use_neural})
-        if not an.use_neural:
-            missing = "model weights" if not models.is_installed("dfdc_b7") else "the 'timm' package"
-            await ws.send_json({"type": "warning", "message": (
-                f"Neural face check is OFF ({missing} not installed) — the swap detector that catches most face-swaps "
-                "is not running. Verdicts will rely only on blinking/pulse/lip-sync/sharpness, which are weaker and slower, "
-                "and may stay inconclusive much longer. Install dfdc_b7 (and timm) in Engines to fix this.")})
         while True:
             msg = await ws.receive()
             if msg.get("type") == "websocket.disconnect":

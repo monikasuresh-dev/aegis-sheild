@@ -66,3 +66,18 @@ def test_fusion_never_claims_authentic_and_gates():
     assert fuse(dead)["band"] == "inconclusive" and fuse(dead)["score"] == 0
     # the experimental voice cue is shown but never counted
     assert fuse({"voice": CueReading("voice", 1.0, 1.0)})["score"] == 0
+
+
+def test_early_warning_needs_sharpness_or_agreement():
+    from aegis.forensics.fusion import CueReading, early_warning
+    soft = {"resolution": CueReading("resolution", 0.67, 0.7), "neural": CueReading("neural", -0.8, 0.9)}
+    assert early_warning(soft)["active"]                       # sharpness alone can raise it
+    alone = {"resolution": CueReading("resolution", 0.0, 0.7), "neural": CueReading("neural", 0.9, 1.0)}
+    assert not early_warning(alone)["active"]                  # the neural check alone cannot (it misfires on real faces)
+    thin = {"resolution": CueReading("resolution", 0.9, 0.1)}
+    assert not early_warning(thin)["active"]                   # too little clean data
+
+
+def test_early_warning_escalates_only_when_held():
+    from aegis.forensics import analyzer
+    assert analyzer.ESCALATE_AFTER_S >= 3          # a heads-up must persist before it is called suspicious

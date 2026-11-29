@@ -249,3 +249,4 @@ audio{width:100%;height:36px}
 #boot-steps li[data-s=skipped] i{background:var(--rule)} #boot-steps li[data-s=failed]{color:var(--flag)} #boot-steps li[data-s=failed] i{background:var(--flag);border-color:var(--flag)}
 @keyframes pulse{50%{opacity:.35}}
 @media (prefers-reduced-motion:reduce){#boot,#boot-rect{transition:none}#boot-steps li i{animation:none!important}}
+.live-alert.early{background:var(--caution-soft);color:var(--caution);border:2px solid var(--caution);font-size:17px}
